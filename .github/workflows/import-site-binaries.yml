@@ -1,0 +1,28 @@
+name: import-site-binaries
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Download binary assets from the live site
+        run: |
+          set -euo pipefail
+          base=https://static-tuner-shadow-entropy.vercel.app
+          for f in audio/clean-or-die.mp3 audio/entropy.mp3 audio/i-get-it-now.mp3 audio/intoxica.mp3 audio/static.mp3 fonts/SpaceMono-Bold.ttf fonts/SpaceMono-Regular.ttf fonts/cinzel.woff2 icon.png og.jpg img/crest-crown-key.webp img/crest-red-swirl.webp img/crest-serpent-flask.webp img/crest-sun-moon.webp img/eye.webp img/jts-seal.webp img/mark-180.png img/mark.webp img/ring.webp img/vision-megaphone.webp img/vision-rune.webp img/vision-twin-eyes.webp img/vision-waveform.webp img/wordmark.webp; do
+            mkdir -p "$(dirname "$f")"
+            curl -fsSL "$base/$f" -o "$f"
+          done
+          file img/ring.webp audio/static.mp3 fonts/cinzel.woff2
+      - name: Commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add audio fonts img icon.png og.jpg
+          git commit -m "Add all binary site assets (audio, fonts, images)"
+          git push origin HEAD:main
