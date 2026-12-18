@@ -174,7 +174,7 @@ async function loadVision(sig) {
   const img = await loadImg(sig.image);
   const c = canvas(SZ), g = c.getContext("2d");
   g.fillStyle = "#000"; g.fillRect(0, 0, SZ, SZ);
-  if (img) { g.globalAlpha = sig.type === "track" ? 0.85 : 1; g.drawImage(img, 0, 0, SZ, SZ); g.globalAlpha = 1; }
+  if (img) { g.globalAlpha = sig.type === "track" ? 0.85 : 1; const k = Math.min(SZ / img.width, SZ / img.height); g.drawImage(img, (SZ - img.width * k) / 2, (SZ - img.height * k) / 2, img.width * k, img.height * k); g.globalAlpha = 1; }
   const ch = ["#f00", "#0f0", "#00f"].map((col) => {
     const t = canvas(SZ), tg = t.getContext("2d");
     tg.drawImage(c, 0, 0); tg.globalCompositeOperation = "multiply"; tg.fillStyle = col; tg.fillRect(0, 0, SZ, SZ);
@@ -313,7 +313,7 @@ async function card() {
   for (const [rr, fl, tilt] of ORBITS) { g.beginPath(); g.ellipse(cx, cy, R * rr * 0.92, R * rr * fl * 0.92, tilt, 0, 6.283); g.stroke(); }
   g.globalAlpha = 1;
   if (wm) g.drawImage(wm, cx - 230, 28, 460, 460 * wm.height / wm.width);
-  const ri = R * 0.752;
+  const ri = R * 0.612;
   g.save(); g.beginPath(); g.arc(cx, cy, ri, 0, 6.283); g.clip();
   if (vis) { g.globalCompositeOperation = "lighter"; vis.ch.forEach((ch, k) => g.drawImage(ch, cx - ri + (k - 1) * 4, cy - ri, ri * 2, ri * 2)); g.globalCompositeOperation = "source-over"; }
   else if (eye) g.drawImage(eye, cx - ri, cy - ri, ri * 2, ri * 2);

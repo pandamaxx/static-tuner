@@ -42,7 +42,7 @@ ffmpeg -ss 75 -t 16 -i full.mp3 -af "afade=t=in:d=0.6,afade=t=out:st=15:d=1" -b:
 - `verify.py`: Playwright check (`python3 verify.py <url> <out-dir>`).
 
 ## Art
-The ouroboros dial and the eye come from Jack's 05-aesthetic-video loop. The header wordmark is his gothic caduceus wordmark (03), the app mark is his SE monogram (01), and the glitch visions are his four crests (02). The Jack the System seal comes from the brand kit. Nothing here is a flat vector emblem.
+The ouroboros dial and the eye come from Jack's 05-aesthetic-video loop. The header wordmark is his gothic caduceus wordmark (03), the app mark is his SE monogram (01), and the glitch visions are his four crests (02) plus four emblems from his Dec 17 uploads: the waveform eye (03), the loudspeaker caduceus (04), the serpent rune (11) and the twin eyes (14). The ring was re-cut with more room so the snake's head is fully visible. The Jack the System seal comes from the brand kit. Nothing here is a flat vector emblem.
 
 ## Binary assets (not in this repo yet)
 The deployed site also serves `audio/*.mp3` (16 s clips from the Jack the System album on Jackify), `img/*` (webp/png crops of the art above), `fonts/` (Cinzel, Space Mono, OFL), `og.jpg` and `icon.png`. The GitHub file tools used to create this repo only write text, so those files were deployed straight to Vercel. They're kept on the build box at `/workspace/static-tuner/site`.

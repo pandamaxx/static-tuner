@@ -49,4 +49,8 @@ export const signals = [
   {"id": "vision-serpent-flask", "label": "180.0 MHz", "type": "vision", "title": "Serpent and Flask crest", "image": "img/crest-serpent-flask.webp"},
   {"id": "vision-crown-key", "label": "222.2 MHz", "type": "vision", "title": "Crown and Key crest", "image": "img/crest-crown-key.webp"},
   {"id": "vision-red-swirl", "label": "303.0 MHz", "type": "vision", "title": "Red Swirl crest", "image": "img/crest-red-swirl.webp"},
+  {"id": "vision-waveform", "label": "130.0 MHz", "type": "vision", "title": "The Waveform", "image": "img/vision-waveform.webp"},
+  {"id": "vision-megaphone", "label": "215.0 MHz", "type": "vision", "title": "The Loudspeaker", "image": "img/vision-megaphone.webp"},
+  {"id": "vision-twin-eyes", "label": "262.0 MHz", "type": "vision", "title": "Twin Eyes", "image": "img/vision-twin-eyes.webp"},
+  {"id": "vision-rune", "label": "318.0 MHz", "type": "vision", "title": "The Serpent Rune", "image": "img/vision-rune.webp"},
 ];
