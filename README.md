@@ -7,6 +7,8 @@ A Shadow Entropy web toy. Spin the gold ouroboros to tune through neon static. N
 Live: https://static-tuner-shadow-entropy.vercel.app
 
 ## Controls
+- Media deck: Play/Pause (ouroboros play button), Prev/Next skip (chevrons), Mute/Unmute (megaphone) and track scrub bar.
+- Signal Bank: tap **Lock frequency** on any tuned signal to save it to the categorized bank below (Lore, Tracks, Visions). Banking 100% unlocks the **333 Vault** (Shadow Entropy banner, Jack the System 333 seal, 333 Overdrive harmonic mode, and 100% completion card). Preview with `/?vault=333`.
 - Phone: drag around the ouroboros ring. Haptics pulse near a signal and on lock (on browsers that support vibration).
 - Desktop: drag the ring, scroll wheel, arrow keys (Shift + arrow jumps to the next signal).
 - Deep link: `/?f=33.3` opens tuned to 33.3 MHz. Frequencies are in MHz, so 3.33 kHz is `/?f=0.00333`.

@@ -26,23 +26,79 @@
 <canvas id="static" aria-hidden="true"></canvas>
 <div id="flash" aria-hidden="true"></div>
 <main>
-  <header><img id="wordmark" src="img/wordmark.webp" alt="Shadow Entropy" width="640" height="462"><h1>The Static Tuner</h1></header>
-  <section class="hex">
-    <svg viewBox="0 0 320 96" aria-hidden="true"><polygon points="14,48 44,4 276,4 306,48 276,92 44,92"/></svg>
-    <div class="freq"><span id="freq">0.0</span><small id="unit">MHz</small></div>
-    <div id="bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+  <section class="stage">
+    <header><img id="wordmark" src="img/wordmark.webp" alt="Shadow Entropy" width="640" height="462"><h1>The Static Tuner</h1></header>
+    <section class="hex">
+      <svg viewBox="0 0 320 96" aria-hidden="true"><polygon points="14,48 44,4 276,4 306,48 276,92 44,92"/></svg>
+      <div class="freq"><span id="freq">0.0</span><small id="unit">MHz</small></div>
+      <div id="bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+    </section>
+    <p id="line" aria-live="polite"></p>
+    <section id="dial" tabindex="0" role="slider" aria-label="Tuning dial. Drag around the ring, or use arrow keys.">
+      <div id="eyewrap"><img id="eye" src="img/eye.webp" alt="" draggable="false"></div>
+      <canvas id="vision" width="480" height="480"></canvas>
+      <img id="ring" src="img/ring.webp" alt="" draggable="false">
+      <div id="lockbadge"></div>
+    </section>
+    <section id="deck" class="deck" aria-label="Media player controls">
+      <div class="deck-btns">
+        <button id="prev" class="mbtn mprev" type="button" aria-label="Previous signal" title="Previous"><img src="img/ctrl-next.webp" alt="" width="44" height="44"></button>
+        <button id="playpause" class="mbtn mplay" type="button" aria-label="Play or pause track" title="Play / Pause"><img src="img/ctrl-play.webp" alt="" width="54" height="54"><span class="pind" aria-hidden="true"></span></button>
+        <button id="next" class="mbtn mnext" type="button" aria-label="Next signal" title="Next"><img src="img/ctrl-next.webp" alt="" width="44" height="44"></button>
+        <button id="mute" class="mbtn mmute" type="button" aria-label="Mute or unmute audio" title="Mute / Unmute"><img src="img/ctrl-mute.webp" alt="" width="44" height="44"></button>
+      </div>
+      <div id="scrubwrap" class="scrubwrap" hidden>
+        <div class="scrubmeta"><span id="decktitle"></span><span id="decktime">0:00 / 0:16</span></div>
+        <input id="scrub" type="range" min="0" max="16" step="0.1" value="0" aria-label="Track progress">
+      </div>
+    </section>
+    <section id="actions" hidden>
+      <button id="lockfreq" class="lockbtn" type="button"><img src="img/icon-waveform.webp" alt="" width="18" height="18"><span id="locklabel">Lock frequency</span></button>
+      <button id="download" type="button">Download card</button>
+      <button id="share" type="button">Share card</button>
+    </section>
+    <a href="#bank" id="bankpeek" class="bankpeek">
+      <img src="img/icon-tower.webp" alt="" width="18" height="18">
+      <span id="peektext">Signal Bank · 0 / 43</span>
+      <span aria-hidden="true">↓</span>
+    </a>
   </section>
-  <p id="line" aria-live="polite"></p>
-  <section id="dial" tabindex="0" role="slider" aria-label="Tuning dial. Drag around the ring, or use arrow keys.">
-    <div id="eyewrap"><img id="eye" src="img/eye.webp" alt="" draggable="false"></div>
-    <canvas id="vision" width="480" height="480"></canvas>
-    <img id="ring" src="img/ring.webp" alt="" draggable="false">
-    <div id="lockbadge"></div>
+
+  <section id="bank" class="bank" aria-label="Signal Bank">
+    <div class="bank-head">
+      <div class="bank-title">
+        <img src="img/icon-tower.webp" alt="" width="28" height="28">
+        <div>
+          <h2>Signal Bank</h2>
+          <p id="banksub">Lock any tuned frequency to store it here.</p>
+        </div>
+      </div>
+      <span id="bankcount" class="bank-count">0 / 43</span>
+    </div>
+    <div class="prog" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="bankbar"></i></div>
+    <div class="btabs" role="tablist">
+      <button class="btab active" data-tab="lore" role="tab" aria-selected="true" type="button"><img src="img/icon-waveform.webp" alt="" width="20" height="20"><span>Lore</span><small id="cnt-lore">0/30</small></button>
+      <button class="btab" data-tab="track" role="tab" aria-selected="false" type="button"><img src="img/ctrl-play.webp" alt="" width="20" height="20"><span>Tracks</span><small id="cnt-track">0/5</small></button>
+      <button class="btab" data-tab="vision" role="tab" aria-selected="false" type="button"><img src="img/icon-tower.webp" alt="" width="20" height="20"><span>Visions</span><small id="cnt-vision">0/8</small></button>
+      <button id="tab-vault" class="btab vault-tab" data-tab="vault" role="tab" aria-selected="false" type="button" hidden><img src="img/vault-seal.webp" alt="" width="20" height="20"><span>333 Vault</span></button>
+    </div>
+    <div id="banklist" class="banklist"></div>
+    <div id="vault" class="vault" hidden>
+      <div id="vaultpreview" class="vault-pill" hidden>333 VAULT · PREVIEW MODE</div>
+      <img class="vault-banner" src="img/vault-banner.webp" alt="Shadow Entropy · Solution by Jack" width="1080" height="411">
+      <div class="vault-body">
+        <img class="vault-seal" src="img/vault-seal.webp" alt="Jack the System 333 Seal" width="220" height="220">
+        <h3>333 Vault Unlocked</h3>
+        <p class="vault-msg">Every frequency captured. The static is yours now. Pulling truth from the static.</p>
+        <div class="vault-actions">
+          <button id="overdrive" class="od-btn" type="button">333 Overdrive: OFF</button>
+          <button id="vaultdl" class="vdl-btn" type="button">Download 100% card</button>
+          <button id="vaultshare" class="vsh-btn" type="button">Share 100% card</button>
+        </div>
+      </div>
+    </div>
   </section>
-  <section id="actions" hidden>
-    <button id="download">Download card</button>
-    <button id="share">Share card</button>
-  </section>
+
   <footer>Pulling truth from the static · Jack Alexander Reich</footer>
 </main>
 <div id="power"><button id="poweron"><img src="img/mark.webp" alt="" width="84" height="84"><span id="powertext">Tap to tune in</span><small>Sound on. Spin the ouroboros.<br>Something's waiting near 33.3 MHz.</small></button></div>

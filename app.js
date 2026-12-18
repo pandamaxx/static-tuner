@@ -1,12 +1,14 @@
 import { lore, signals as extra } from "./signals.js";
 
 const END = 333.3, LOCK = 0.08, RANGE = 0.45, RAD_PER_UNIT = Math.PI / 3, SZ = 480;
+const BANK_KEY = "staticTuner.bank.v1";
 const $ = (s) => document.querySelector(s);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const buzz = (p) => ac && navigator.vibrate && navigator.vibrate(p);
 const today = new Date().toISOString().slice(0, 10);
 const TYPE = { track: "Transmission · Jack the System", lore: "Lore fragment", vision: "Glitch vision" };
+const SHORT = { track: "Track", lore: "Lore", vision: "Vision" };
 const mhz = (label) => { const [n, u] = label.trim().split(/\s+/); return parseFloat(n) / (/^khz$/i.test(u) ? 1000 : 1); };
 
 // ---------- signals: lore strings + track/vision objects, sorted by frequency ----------
@@ -20,6 +22,8 @@ const S = [
   .map((s) => ({ ...s, frequency: mhz(s.label) }))
   .sort((a, b) => a.frequency - b.frequency);
 const N = S.length, F = S.map((s) => s.frequency), FINAL = S[N - 1], U_MAX = N - 0.5;
+const TRACKS = S.map((s, i) => ({ s, i })).filter((x) => x.s.type === "track");
+const BY_ID = new Map(S.map((s, i) => [s.id, { s, i }]));
 
 // The dial is warped: every signal sits exactly one "unit" from its neighbours, so the
 // clustered low frequencies and the close pairs (33.3/33.33) are as easy to hit as the rest.
@@ -35,11 +39,38 @@ function unitAt(f) {
   return clamp(i + (f - F[i]) / ((F[i + 1] - F[i]) || 1), 0, U_MAX);
 }
 const fmt = (f) => f < 1 ? [(f * 1000).toFixed(2), "kHz"] : [f.toFixed(2), "MHz"];
+const fmtSec = (s) => { const n = Math.max(0, Math.floor(s)); return Math.floor(n / 60) + ":" + String(n % 60).padStart(2, "0"); };
 
-const q = new URLSearchParams(location.search).get("f");
+const params = new URLSearchParams(location.search);
+const q = params.get("f");
+const vaultPreview = params.get("vault") === "333";
 const FIRST = S.findIndex((s) => s.label === "33.3 MHz");
 let u = q !== null && !isNaN(parseFloat(q)) ? unitAt(parseFloat(q)) : Math.max(0.5, FIRST) - 0.5;
 let nearest = null, strength = 0, locked = null, dragging = false, vision = null;
+let muted = false, trackPaused = false, lastTrackIdx = TRACKS[0]?.i ?? 0, scrubbing = false, overdrive = false;
+
+// ---------- signal bank (persisted in localStorage) ----------
+function loadBank() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(BANK_KEY) || "[]");
+    return new Set(Array.isArray(raw) ? raw.filter((id) => BY_ID.has(id)) : []);
+  } catch { return new Set(); }
+}
+let bank = loadBank();
+let activeTab = vaultPreview ? "vault" : "lore";
+const isFullBank = () => bank.size >= N;
+const vaultOpen = () => isFullBank() || vaultPreview;
+
+function saveBank() {
+  try { localStorage.setItem(BANK_KEY, JSON.stringify([...bank])); } catch {}
+}
+
+function syncUrl(freq) {
+  const p = new URLSearchParams();
+  p.set("f", String(freq));
+  if (vaultPreview) p.set("vault", "333");
+  history.replaceState(null, "", "?" + p.toString());
+}
 
 function tune(next, snap = false) {
   const prev = u;
@@ -50,14 +81,18 @@ function tune(next, snap = false) {
   const was = nearest;
   nearest = d < RANGE ? S[i] : null;
   strength = nearest ? 1 - d / RANGE : 0;
-  if (nearest && nearest !== was) { buzz(12); loadVision(nearest); }
+  if (nearest && nearest !== was) {
+    buzz(12);
+    loadVision(nearest);
+    if (nearest.type === "track") { trackPaused = false; lastTrackIdx = i; }
+  }
   if (dragging && Math.round(prev * 10) !== Math.round(u * 10)) buzz(2);
   const now = d <= LOCK ? S[i] : null;
   if (now !== locked) {
     locked = now;
     if (locked) {
       buzz(locked === FINAL ? [60, 40, 60, 40, 200] : [25, 40, 70]);
-      history.replaceState(null, "", "?f=" + locked.frequency);
+      syncUrl(locked.frequency);
     }
     document.body.classList.toggle("eot", locked === FINAL);
   }
@@ -74,6 +109,160 @@ function render() {
   document.body.classList.toggle("locked", !!locked);
   $("#actions").hidden = !locked;
   $("#lockbadge").textContent = locked === FINAL ? "End of transmission" : locked ? TYPE[locked.type] : "";
+  updateLockBtn();
+  updateDeck();
+}
+
+function updateLockBtn() {
+  const btn = $("#lockfreq"), lab = $("#locklabel");
+  if (!locked) return;
+  const saved = bank.has(locked.id);
+  btn.classList.toggle("banked", saved);
+  lab.textContent = saved ? "Locked ✓" : "Lock frequency";
+}
+
+function updateDeck() {
+  const isTrack = nearest && nearest.type === "track";
+  const playing = !!(isTrack && !trackPaused && ac && !muted && el && !el.paused);
+  $("#playpause").classList.toggle("playing", playing);
+  $("#mute").classList.toggle("muted", muted);
+  const sw = $("#scrubwrap");
+  sw.hidden = !isTrack;
+  if (isTrack) {
+    $("#decktitle").textContent = nearest.label + " · " + nearest.title;
+    const dur = nearest.durationSec || 16;
+    const scrub = $("#scrub");
+    if (Number(scrub.max) !== dur) scrub.max = String(dur);
+    if (!scrubbing) {
+      const cur = el ? clamp(el.currentTime - (nearest.startSec || 0), 0, dur) : 0;
+      scrub.value = cur.toFixed(1);
+      $("#decktime").textContent = fmtSec(cur) + " / " + fmtSec(dur);
+    }
+  }
+}
+
+function renderBank(highlightId = null) {
+  const total = N, count = bank.size, pct = Math.round((count / total) * 100);
+  $("#peektext").textContent = "Signal Bank · " + count + " / " + total;
+  $("#bankcount").textContent = count + " / " + total;
+  $("#bankbar").style.width = pct + "%";
+  $(".prog")?.setAttribute("aria-valuenow", String(pct));
+  $("#banksub").textContent = isFullBank()
+    ? "100% captured — 333 Vault unlocked."
+    : count ? "Tap any banked signal to jump straight back." : "Lock any tuned frequency to store it here.";
+
+  for (const t of ["lore", "track", "vision"]) {
+    const all = S.filter((s) => s.type === t);
+    const got = all.filter((s) => bank.has(s.id));
+    $("#cnt-" + t).textContent = got.length + "/" + all.length;
+  }
+
+  const open = vaultOpen();
+  $("#tab-vault").hidden = !open;
+  $(".btabs").classList.toggle("has-vault", open);
+  if (!open && activeTab === "vault") activeTab = "lore";
+
+  document.querySelectorAll(".btab").forEach((b) => {
+    const on = b.dataset.tab === activeTab;
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-selected", String(on));
+  });
+
+  const list = $("#banklist"), vaultEl = $("#vault");
+  if (activeTab === "vault" && open) {
+    list.hidden = true;
+    vaultEl.hidden = false;
+    $("#vaultpreview").hidden = isFullBank();
+    return;
+  }
+  list.hidden = false;
+  vaultEl.hidden = true;
+
+  const catAll = S.filter((s) => s.type === activeTab);
+  const banked = catAll.filter((s) => bank.has(s.id));
+  const rem = catAll.length - banked.length;
+  list.innerHTML = "";
+
+  if (!banked.length) {
+    const empty = document.createElement("div");
+    empty.className = "bempty";
+    empty.textContent = "No " + SHORT[activeTab].toLowerCase() + " signals locked yet. Tune in and tap Lock frequency.";
+    list.appendChild(empty);
+  } else {
+    for (const s of banked) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "bcard" + (locked && locked.id === s.id ? " now" : "") + (highlightId === s.id ? " flash" : "");
+      btn.dataset.id = s.id;
+      if (s.type === "vision" && s.image) {
+        const img = document.createElement("img");
+        img.className = "bthumb"; img.src = s.image; img.alt = s.title; img.loading = "lazy";
+        btn.appendChild(img);
+      } else if (s.type === "track") {
+        const img = document.createElement("img");
+        img.className = "bthumb"; img.src = "img/ctrl-play.webp"; img.alt = ""; img.loading = "lazy";
+        btn.appendChild(img);
+      }
+      const meta = document.createElement("div");
+      meta.className = "bmeta";
+      const top = document.createElement("div");
+      top.className = "btop";
+      const fr = document.createElement("span"); fr.className = "bfreq"; fr.textContent = s.label;
+      const ty = document.createElement("span"); ty.className = "btype"; ty.textContent = SHORT[s.type];
+      top.append(fr, ty);
+      const txt = document.createElement("div");
+      txt.className = "btext";
+      txt.textContent = s.type === "lore" ? s.text : s.title;
+      meta.append(top, txt);
+      const go = document.createElement("span");
+      go.className = "bgo"; go.textContent = s.type === "track" ? "Play →" : "Tune →";
+      btn.append(meta, go);
+      btn.onclick = () => {
+        powerOn();
+        trackPaused = false;
+        const entry = BY_ID.get(s.id);
+        if (entry) tune(entry.i, true);
+        $(".stage").scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+      };
+      list.appendChild(btn);
+    }
+  }
+
+  if (rem > 0) {
+    const note = document.createElement("div");
+    note.className = "brem";
+    note.textContent = rem + (rem === 1 ? " signal" : " signals") + " still hidden in the static";
+    list.appendChild(note);
+  }
+}
+
+function lockCurrent() {
+  if (!locked) return false;
+  powerOn();
+  if (bank.has(locked.id)) {
+    activeTab = locked.type;
+    renderBank(locked.id);
+    $("#bank").scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+    toast("Already in Signal Bank");
+    return false;
+  }
+  const wasFull = isFullBank();
+  bank.add(locked.id);
+  saveBank();
+  playChime();
+  buzz([18, 30, 45]);
+  updateLockBtn();
+  if (!wasFull && isFullBank()) {
+    activeTab = "vault";
+    renderBank();
+    toast("100% BANK FULL — 333 Vault unlocked!");
+    $("#bank").scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+  } else {
+    activeTab = locked.type;
+    renderBank(locked.id);
+    toast("Locked " + locked.label + " to Signal Bank");
+  }
+  return true;
 }
 
 const message = (s) => s.type === "lore" ? s.text : s.type === "track" ? s.title + "\n" + s.text : s.title;
@@ -111,8 +300,9 @@ const end = () => { if (!dragging) return; dragging = false; tune(u, true); };
 dial.addEventListener("pointerup", end);
 dial.addEventListener("pointercancel", end);
 addEventListener("pointermove", (e) => { pointer = { x: e.clientX, y: e.clientY }; });
-addEventListener("wheel", (e) => { e.preventDefault(); tune(Math.round(u * 10) / 10 + (e.deltaY > 0 ? -0.1 : 0.1)); }, { passive: false });
+dial.addEventListener("wheel", (e) => { e.preventDefault(); tune(Math.round(u * 10) / 10 + (e.deltaY > 0 ? -0.1 : 0.1)); }, { passive: false });
 addEventListener("keydown", (e) => {
+  if (e.target && /^(INPUT|TEXTAREA)$/.test(e.target.tagName)) return;
   const step = { ArrowRight: 0.1, ArrowUp: 0.1, ArrowLeft: -0.1, ArrowDown: -0.1 }[e.key];
   if (!step) return;
   e.preventDefault(); powerOn();
@@ -120,50 +310,158 @@ addEventListener("keydown", (e) => {
 });
 
 // ---------- sound ----------
-let ac, band, noiseGain, el, lp, sigGain, osc, oscGain;
+let ac, masterGain, band, noiseGain, el, lp, sigGain, osc, oscGain, odGain;
 function powerOn() {
   $("#power").hidden = true;
   if (ac) return ac.resume();
   ac = new AudioContext();
+  masterGain = ac.createGain();
+  masterGain.gain.value = muted ? 0 : 1;
+  masterGain.connect(ac.destination);
+
   const buf = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate), d = buf.getChannelData(0);
   for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
   const noise = ac.createBufferSource();
   noise.buffer = buf; noise.loop = true;
   band = ac.createBiquadFilter(); band.type = "bandpass"; band.Q.value = 0.8;
   noiseGain = ac.createGain(); noiseGain.gain.value = 0;
-  noise.connect(band).connect(noiseGain).connect(ac.destination);
+  noise.connect(band).connect(noiseGain).connect(masterGain);
   noise.start();
+
   el = new Audio(); el.preload = "auto";
   el.addEventListener("timeupdate", () => {
     const s = nearest;
-    if (s && s.audioUrl && el.currentTime >= (s.startSec || 0) + (s.durationSec || 16)) el.currentTime = s.startSec || 0;
+    if (s && s.audioUrl) {
+      const start = s.startSec || 0, dur = s.durationSec || 16;
+      if (el.currentTime >= start + dur) el.currentTime = start;
+      updateDeck();
+    }
   });
-  el.addEventListener("ended", () => { el.currentTime = nearest?.startSec || 0; el.play().catch(() => {}); });
+  el.addEventListener("play", updateDeck);
+  el.addEventListener("pause", updateDeck);
+  el.addEventListener("ended", () => { el.currentTime = nearest?.startSec || 0; if (!trackPaused) el.play().catch(() => {}); });
   lp = ac.createBiquadFilter(); lp.type = "lowpass";
   sigGain = ac.createGain(); sigGain.gain.value = 0;
-  ac.createMediaElementSource(el).connect(lp).connect(sigGain).connect(ac.destination);
+  ac.createMediaElementSource(el).connect(lp).connect(sigGain).connect(masterGain);
+
   osc = ac.createOscillator(); osc.type = "triangle";
   const lfo = ac.createOscillator(), depth = ac.createGain();
   lfo.frequency.value = 5; depth.gain.value = 4;
   lfo.connect(depth).connect(osc.frequency); lfo.start();
   oscGain = ac.createGain(); oscGain.gain.value = 0;
-  osc.connect(oscGain).connect(ac.destination); osc.start();
+  osc.connect(oscGain).connect(masterGain); osc.start();
+
+  // 333 Hz harmonic overdrive drone chord (333 + 499.5 + 666 Hz)
+  odGain = ac.createGain(); odGain.gain.value = 0;
+  const odLp = ac.createBiquadFilter(); odLp.type = "lowpass"; odLp.frequency.value = 920;
+  odLp.connect(odGain).connect(masterGain);
+  [333, 499.5, 666].forEach((freq, idx) => {
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.type = idx === 0 ? "triangle" : "sine";
+    o.frequency.value = freq;
+    g.gain.value = idx === 0 ? 0.5 : idx === 1 ? 0.3 : 0.18;
+    o.connect(g).connect(odLp); o.start();
+  });
+
   audio();
 }
+
+function playChime() {
+  if (!ac || muted) return;
+  const now = ac.currentTime;
+  [333, 666].forEach((f, idx) => {
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.type = "triangle"; o.frequency.value = f;
+    g.gain.setValueAtTime(0.001, now + idx * 0.07);
+    g.gain.exponentialRampToValueAtTime(0.11, now + idx * 0.07 + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0008, now + idx * 0.07 + 0.28);
+    o.connect(g).connect(masterGain);
+    o.start(now + idx * 0.07); o.stop(now + idx * 0.07 + 0.3);
+  });
+}
+
 function audio() {
   if (!ac) return;
   const t = ac.currentTime, s = strength, sig = nearest, track = sig && sig.audioUrl, eot = locked === FINAL;
+  masterGain.gain.setTargetAtTime(muted ? 0 : 1, t, 0.03);
   band.frequency.setTargetAtTime(250 + (u / U_MAX) * 4500, t, 0.04);
   noiseGain.gain.setTargetAtTime(eot ? 0 : 0.22 * (1 - 0.92 * s) * (dragging ? 1.25 : 1), t, eot ? 0.4 : 0.05);
   if (track) {
     if (el.dataset.id !== sig.id) { el.dataset.id = sig.id; el.src = sig.audioUrl + "#t=" + (sig.startSec || 0); }
-    if (el.paused) el.play().catch(() => {});
+    if (trackPaused) { if (!el.paused) el.pause(); }
+    else if (el.paused) el.play().catch(() => {});
   } else if (!el.paused) el.pause();
-  sigGain.gain.setTargetAtTime(track ? s * s : 0, t, 0.05);
+  sigGain.gain.setTargetAtTime(track && !trackPaused ? s * s : 0, t, 0.05);
   lp.frequency.setTargetAtTime(300 + s ** 3 * 18000, t, 0.05);
   if (sig && !track) osc.frequency.setTargetAtTime(eot ? 55 : 110 * 2 ** ((S.indexOf(sig) * 5) % 24 / 12), t, eot ? 1.5 : 0.02);
   oscGain.gain.setTargetAtTime(sig && !track ? (eot ? 0.12 : 0.07 * s * s) : 0, t, 0.08);
+  if (odGain) odGain.gain.setTargetAtTime(overdrive ? (track && !trackPaused ? 0.03 : 0.08) : 0, t, 0.25);
+  updateDeck();
 }
+
+// ---------- media controls ----------
+function skip(dir) {
+  powerOn();
+  if (nearest && nearest.type === "track" && TRACKS.length) {
+    const cur = TRACKS.findIndex((x) => x.s.id === nearest.id);
+    const next = TRACKS[(cur + dir + TRACKS.length) % TRACKS.length];
+    trackPaused = false;
+    tune(next.i, true);
+  } else {
+    const cur = clamp(Math.round(u), 0, N - 1);
+    const next = (cur + dir + N) % N;
+    tune(next, true);
+  }
+}
+
+$("#prev").onclick = () => skip(-1);
+$("#next").onclick = () => skip(1);
+$("#playpause").onclick = () => {
+  powerOn();
+  if (nearest && nearest.type === "track") {
+    trackPaused = !trackPaused;
+    audio();
+  } else if (TRACKS.length) {
+    trackPaused = false;
+    tune(lastTrackIdx, true);
+  }
+};
+$("#mute").onclick = () => {
+  powerOn();
+  muted = !muted;
+  audio();
+  toast(muted ? "Audio muted" : "Audio unmuted");
+};
+$("#scrub").addEventListener("input", () => {
+  scrubbing = true;
+  if (nearest && nearest.type === "track") {
+    const dur = nearest.durationSec || 16;
+    $("#decktime").textContent = fmtSec(Number($("#scrub").value)) + " / " + fmtSec(dur);
+  }
+});
+$("#scrub").addEventListener("change", () => {
+  scrubbing = false;
+  if (el && nearest && nearest.type === "track") {
+    el.currentTime = (nearest.startSec || 0) + Number($("#scrub").value);
+    if (trackPaused) { trackPaused = false; audio(); }
+  }
+});
+
+// ---------- bank tabs & vault controls ----------
+document.querySelectorAll(".btab").forEach((b) => {
+  b.onclick = () => { activeTab = b.dataset.tab; renderBank(); };
+});
+$("#lockfreq").onclick = lockCurrent;
+
+function setOverdrive(on) {
+  overdrive = !!on;
+  document.body.classList.toggle("overdrive", overdrive);
+  const b = $("#overdrive");
+  b.classList.toggle("on", overdrive);
+  b.textContent = overdrive ? "333 Overdrive: ON" : "333 Overdrive: OFF";
+  if (ac) audio();
+}
+$("#overdrive").onclick = () => { powerOn(); setOverdrive(!overdrive); };
 
 // ---------- visions (image or title seen through the static, RGB split) ----------
 const canvas = (w, h = w) => Object.assign(document.createElement("canvas"), { width: w, height: h });
@@ -221,31 +519,42 @@ function loop(ms) {
   requestAnimationFrame(loop);
   if (reduce && frame++ % 6) return;
   const t = ms / 1000, c = center(), eot = locked === FINAL;
-  settle += ((locked ? 1 : strength * 0.35) - settle) * 0.06;
+  settle += ((locked || overdrive ? 1 : strength * 0.35) - settle) * 0.06;
 
   sg.clearRect(0, 0, W, H);
-  const breath = 0.16 + 0.07 * Math.sin(t * 0.8) + strength * 0.22 + (eot ? 0.3 : 0);
-  const glow = sg.createRadialGradient(c.x, c.y, c.r * 0.2, c.x, c.y, c.r * 2.4);
-  glow.addColorStop(0, "rgba(138,77,255," + breath + ")"); glow.addColorStop(0.5, "rgba(245,192,74," + breath * 0.25 + ")"); glow.addColorStop(1, "rgba(0,0,0,0)");
+  const breath = 0.16 + 0.07 * Math.sin(t * (overdrive ? 2.2 : 0.8)) + strength * 0.22 + (eot ? 0.3 : 0) + (overdrive ? 0.22 : 0);
+  const glow = sg.createRadialGradient(c.x, c.y, c.r * 0.2, c.x, c.y, c.r * (overdrive ? 2.9 : 2.4));
+  glow.addColorStop(0, overdrive ? "rgba(255,43,214," + breath + ")" : "rgba(138,77,255," + breath + ")");
+  glow.addColorStop(0.45, overdrive ? "rgba(43,243,255," + breath * 0.35 + ")" : "rgba(245,192,74," + breath * 0.25 + ")");
+  glow.addColorStop(1, "rgba(0,0,0,0)");
   sg.fillStyle = glow; sg.fillRect(0, 0, W, H);
   for (const s of stars) {
     sg.globalAlpha = 0.35 + 0.65 * Math.abs(Math.sin(t * s.s + s.p));
     sg.fillStyle = "#fff"; sg.fillRect(s.x * W, s.y * H, s.r, s.r);
   }
   if (settle > 0.03) {
-    sg.strokeStyle = eot ? "#f5c04a" : "rgba(245,192,74,.9)"; sg.lineWidth = 0.8;
-    sg.globalAlpha = settle * 0.4;
-    for (const [rr, fl, tilt] of ORBITS) { sg.beginPath(); sg.ellipse(c.x, c.y, c.r * rr, c.r * rr * fl, tilt, 0, 6.283); sg.stroke(); }
+    sg.strokeStyle = overdrive ? "#2bf3ff" : eot ? "#f5c04a" : "rgba(245,192,74,.9)";
+    sg.lineWidth = overdrive ? 1.15 : 0.8;
+    sg.globalAlpha = settle * (overdrive ? 0.55 : 0.4);
+    for (const [rr, fl, tilt] of ORBITS) { sg.beginPath(); sg.ellipse(c.x, c.y, c.r * rr, c.r * rr * fl, tilt + (overdrive ? t * 0.15 : 0), 0, 6.283); sg.stroke(); }
+  }
+  if (overdrive && !reduce) {
+    sg.strokeStyle = "#f5c04a"; sg.lineWidth = 1.2;
+    for (let k = 0; k < 2; k++) {
+      const p = (t * 0.45 + k * 0.5) % 1;
+      sg.globalAlpha = (1 - p) * 0.45;
+      sg.beginPath(); sg.arc(c.x, c.y, c.r * (1.02 + p * 0.9), 0, 6.283); sg.stroke();
+    }
   }
   for (const p of parts) {
     p.x = (p.x + p.vx * (1 + (dragging ? 2 : 0)) + 1) % 1; p.y = (p.y + p.vy * (1 + (dragging ? 2 : 0)) + 1) % 1;
-    p.th += p.w * 0.02;
+    p.th += p.w * (overdrive ? 0.042 : 0.02);
     const [rr, fl, tilt] = ORBITS[p.o], ex = Math.cos(p.th) * c.r * rr, ey = Math.sin(p.th) * c.r * rr * fl;
     const ox = c.x + ex * Math.cos(tilt) - ey * Math.sin(tilt), oy = c.y + ex * Math.sin(tilt) + ey * Math.cos(tilt);
     const jx = (1 - settle) * (Math.random() - 0.5) * 6;
     sg.globalAlpha = 0.5 + settle * 0.5;
-    sg.fillStyle = eot ? "#f5c04a" : p.c;
-    sg.fillRect(p.x * W * (1 - settle) + ox * settle + jx, p.y * H * (1 - settle) + oy * settle + jx, 2, 2);
+    sg.fillStyle = overdrive ? (p.o % 2 ? "#f5c04a" : "#2bf3ff") : eot ? "#f5c04a" : p.c;
+    sg.fillRect(p.x * W * (1 - settle) + ox * settle + jx, p.y * H * (1 - settle) + oy * settle + jx, overdrive ? 2.5 : 2, overdrive ? 2.5 : 2);
   }
   sg.globalAlpha = 1;
 
@@ -257,7 +566,7 @@ function loop(ms) {
   const tx = clamp((pointer.x - c.x) / c.r, -1, 1) * c.r * 0.06, ty = clamp((pointer.y - c.y) / c.r, -1, 1) * c.r * 0.06;
   look.x += (tx - look.x) * 0.08; look.y += (ty - look.y) * 0.08;
   $("#eye").style.transform = "translate(" + look.x + "px," + look.y + "px) scale(" + pulse + ")";
-  $("#eyewrap").style.boxShadow = "0 0 " + (20 + 50 * strength) + "px rgba(138,77,255," + (0.35 + 0.55 * strength) + ")";
+  $("#eyewrap").style.boxShadow = "0 0 " + (20 + 50 * strength) + "px rgba(" + (overdrive ? "255,43,214," : "138,77,255,") + (0.35 + 0.55 * strength) + ")";
 
   vctx.clearRect(0, 0, SZ, SZ);
   const v = vision && vision.sig === nearest ? vision : null;
@@ -282,46 +591,47 @@ function loop(ms) {
   if (!reduce) frame++;
 }
 
-// ---------- frequency card ----------
+// ---------- frequency card + 100% completion card ----------
 const shareUrl = () => location.origin + "/?f=" + locked.frequency;
 function wrap(g, text, x, y, max, lh) {
   const lines = [];
   for (const para of text.split("\n")) {
-    let line = "";
+    let cur = "";
     for (const w of para.split(" ")) {
-      if (g.measureText(line + w).width > max && line) { lines.push(line.trim()); line = ""; }
-      line += w + " ";
+      if (cur && g.measureText(cur + " " + w).width > max) { lines.push(cur); cur = w; }
+      else cur = cur ? cur + " " + w : w;
     }
-    lines.push(line.trim());
+    if (cur) lines.push(cur);
   }
-  lines.forEach((l, i) => g.fillText(l, x, y + i * lh));
-  return lines.length;
+  lines.slice(0, 4).forEach((l, k) => g.fillText(l, x, y + k * lh));
 }
+
 async function card() {
   await document.fonts.ready;
   const sig = locked, W2 = 1080, H2 = 1350, c = canvas(W2, H2), g = c.getContext("2d");
   const [wm, ring, eye] = await Promise.all(["img/wordmark.webp", "img/ring.webp", "img/eye.webp"].map(loadImg));
-  const vis = sig.image ? await loadVision(sig) : null;
+  const v = sig.image ? (vision && vision.sig === sig ? vision : await loadVision(sig)) : null;
   g.fillStyle = "#000"; g.fillRect(0, 0, W2, H2);
-  const cx = 540, cy = 640, R = 270;
-  const glow = g.createRadialGradient(cx, cy, 60, cx, cy, 700);
-  glow.addColorStop(0, "rgba(138,77,255,.45)"); glow.addColorStop(0.5, "rgba(245,192,74,.08)"); glow.addColorStop(1, "rgba(0,0,0,0)");
-  g.fillStyle = glow; g.fillRect(0, 0, W2, H2);
-  g.fillStyle = "#fff";
-  for (let k = 0; k < 260; k++) { g.globalAlpha = Math.random(); const r = Math.random() * 2.2; g.fillRect(Math.random() * W2, Math.random() * H2, r, r); }
-  g.globalAlpha = 0.5; g.strokeStyle = "#f5c04a"; g.lineWidth = 1.5;
-  for (const [rr, fl, tilt] of ORBITS) { g.beginPath(); g.ellipse(cx, cy, R * rr * 0.92, R * rr * fl * 0.92, tilt, 0, 6.283); g.stroke(); }
-  g.globalAlpha = 1;
-  if (wm) g.drawImage(wm, cx - 230, 28, 460, 460 * wm.height / wm.width);
+  const cx = W2 / 2, cy = 620, R = 270;
+  const gr = g.createRadialGradient(cx, cy, 40, cx, cy, 620);
+  gr.addColorStop(0, "rgba(138,77,255,.32)"); gr.addColorStop(0.5, "rgba(245,192,74,.08)"); gr.addColorStop(1, "rgba(0,0,0,0)");
+  g.fillStyle = gr; g.fillRect(0, 0, W2, H2);
+  for (const s of stars) { g.fillStyle = "rgba(255,255,255,.6)"; g.fillRect(s.x * W2, s.y * H2, s.r * 1.6, s.r * 1.6); }
+  g.strokeStyle = "rgba(245,192,74,.38)"; g.lineWidth = 1.5;
+  for (const [rr, fl, tilt] of ORBITS) { g.beginPath(); g.ellipse(cx, cy, R * rr, R * rr * fl, tilt, 0, 6.283); g.stroke(); }
+  if (wm) { const h = 340, w = wm.width * h / wm.height; g.drawImage(wm, cx - w / 2, 24, w, h); }
   const ri = R * 0.612;
   g.save(); g.beginPath(); g.arc(cx, cy, ri, 0, 6.283); g.clip();
-  if (vis) { g.globalCompositeOperation = "lighter"; vis.ch.forEach((ch, k) => g.drawImage(ch, cx - ri + (k - 1) * 4, cy - ri, ri * 2, ri * 2)); g.globalCompositeOperation = "source-over"; }
+  if (v) { g.globalCompositeOperation = "lighter"; v.ch.forEach((cv, k) => g.drawImage(cv, cx - ri + (k - 1) * 7, cy - ri, ri * 2, ri * 2)); g.globalCompositeOperation = "source-over"; }
   else if (eye) g.drawImage(eye, cx - ri, cy - ri, ri * 2, ri * 2);
   g.restore();
   if (ring) { g.save(); g.translate(cx, cy); g.rotate(u * Math.PI / 3); g.shadowColor = "#ffb627"; g.shadowBlur = 30; g.drawImage(ring, -R, -R, R * 2, R * 2); g.restore(); }
   // hex frame + frequency
-  const hy = 990, hw = 640, hh = 130;
-  g.beginPath(); g.moveTo(cx - hw / 2, hy); g.lineTo(cx - hw / 2 + 60, hy - hh / 2); g.lineTo(cx + hw / 2 - 60, hy - hh / 2); g.lineTo(cx + hw / 2, hy); g.lineTo(cx + hw / 2 - 60, hy + hh / 2); g.lineTo(cx - hw / 2 + 60, hy + hh / 2); g.closePath();
+  const hx = 325, hy = 985, hh = 64;
+  g.beginPath();
+  [[cx - hx, hy], [cx - hx + 58, hy - hh], [cx + hx - 58, hy - hh], [cx + hx, hy], [cx + hx - 58, hy + hh], [cx - hx + 58, hy + hh]]
+    .forEach(([x, y], k) => k ? g.lineTo(x, y) : g.moveTo(x, y));
+  g.closePath();
   g.fillStyle = "rgba(0,0,0,.7)"; g.fill(); g.shadowColor = "#ffb627"; g.shadowBlur = 18; g.strokeStyle = "#f5c04a"; g.lineWidth = 3; g.stroke(); g.shadowBlur = 0;
   const [num, unit] = sig.label.split(/\s+/);
   g.font = "700 96px 'Space Mono'"; g.textBaseline = "middle"; g.textAlign = "left";
@@ -340,33 +650,89 @@ async function card() {
   for (let y = 0; y < H2; y += 4) g.fillRect(0, y, W2, 2);
   return new Promise((ok) => c.toBlob(ok, "image/png"));
 }
+
+async function vaultCard() {
+  await document.fonts.ready;
+  const W2 = 1080, H2 = 1350, c = canvas(W2, H2), g = c.getContext("2d"), cx = W2 / 2;
+  const [banner, seal] = await Promise.all(["img/vault-banner.webp", "img/vault-seal.webp"].map(loadImg));
+  g.fillStyle = "#040208"; g.fillRect(0, 0, W2, H2);
+  const gr = g.createRadialGradient(cx, 720, 40, cx, 720, 620);
+  gr.addColorStop(0, "rgba(255,43,214,.28)"); gr.addColorStop(0.5, "rgba(138,77,255,.18)"); gr.addColorStop(1, "rgba(0,0,0,0)");
+  g.fillStyle = gr; g.fillRect(0, 0, W2, H2);
+  for (const s of stars) { g.fillStyle = "rgba(255,255,255,.65)"; g.fillRect(s.x * W2, s.y * H2, s.r * 1.6, s.r * 1.6); }
+  g.strokeStyle = "rgba(245,192,74,.35)"; g.lineWidth = 1.6;
+  for (const [rr, fl, tilt] of ORBITS) { g.beginPath(); g.ellipse(cx, 740, 260 * rr, 260 * rr * fl, tilt, 0, 6.283); g.stroke(); }
+  if (banner) {
+    const bw = 1000, bh = banner.height * bw / banner.width;
+    g.save(); g.shadowColor = "#8a4dff"; g.shadowBlur = 28;
+    g.drawImage(banner, cx - bw / 2, 48, bw, bh);
+    g.strokeStyle = "rgba(245,192,74,.65)"; g.lineWidth = 2.5; g.strokeRect(cx - bw / 2, 48, bw, bh);
+    g.restore();
+  }
+  if (seal) {
+    const sz = 430;
+    g.save(); g.shadowColor = "#ff2bd6"; g.shadowBlur = 36;
+    g.drawImage(seal, cx - sz / 2, 505, sz, sz);
+    g.restore();
+  }
+  g.textAlign = "center"; g.textBaseline = "alphabetic";
+  g.fillStyle = "#f5c04a"; g.font = "700 56px Cinzel";
+  g.fillText("333 VAULT UNLOCKED", cx, 1025);
+  // badge pill
+  g.fillStyle = "rgba(43,243,255,.14)"; g.strokeStyle = "#2bf3ff"; g.lineWidth = 2;
+  g.beginPath(); g.roundRect(cx - 340, 1060, 680, 56, 28); g.fill(); g.stroke();
+  g.fillStyle = "#2bf3ff"; g.font = "700 24px 'Space Mono'";
+  g.fillText("100% · ALL " + N + " FREQUENCIES BANKED", cx, 1096);
+  g.fillStyle = "#f5c04a"; g.font = "600 34px Cinzel";
+  g.fillText("Pulling truth from the static", cx, 1215);
+  g.fillStyle = "#2bf3ff"; g.font = "22px 'Space Mono'";
+  g.fillText(location.origin.replace(/^https?:\/\//, ""), cx, 1265);
+  g.fillStyle = "rgba(245,192,74,.75)"; g.font = "19px 'Space Mono'";
+  g.fillText("The Static Tuner · Shadow Entropy · Jack Alexander Reich", cx, 1312);
+  g.fillStyle = "rgba(0,0,0,.18)";
+  for (let y = 0; y < H2; y += 4) g.fillRect(0, y, W2, 2);
+  return new Promise((ok) => c.toBlob(ok, "image/png"));
+}
+
 const fileName = () => "static-tuner-" + locked.label.replace(/\s+/g, "") + ".png";
 function toast(t) { const e = $("#toast"); e.textContent = t; e.hidden = false; setTimeout(() => (e.hidden = true), 2200); }
-function download(blob) {
-  const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: fileName() });
+function download(blob, name = fileName()) {
+  const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: name });
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
-$("#download").onclick = async () => download(await card());
-$("#share").onclick = async () => {
-  const blob = await card(), url = shareUrl();
-  const file = new File([blob], fileName(), { type: "image/png" });
-  const text = locked.label + " on The Static Tuner. Pulling truth from the static.";
+async function shareBlob(blob, name, text, url) {
+  const file = new File([blob], name, { type: "image/png" });
   try {
     if (navigator.canShare && navigator.canShare({ files: [file] })) return await navigator.share({ files: [file], title: "The Static Tuner", text: text + " " + url });
     if (navigator.share) return await navigator.share({ title: "The Static Tuner", text, url });
   } catch (e) { if (e.name === "AbortError") return; }
-  download(blob);
+  download(blob, name);
   try { await navigator.clipboard.writeText(url); toast("Card saved, link copied"); } catch { toast("Card saved"); }
-};
+}
+
+$("#download").onclick = async () => download(await card());
+$("#share").onclick = async () => shareBlob(await card(), fileName(), locked.label + " on The Static Tuner. Pulling truth from the static.", shareUrl());
+$("#vaultdl").onclick = async () => download(await vaultCard(), "static-tuner-333-vault-100pct.png");
+$("#vaultshare").onclick = async () => shareBlob(await vaultCard(), "static-tuner-333-vault-100pct.png", "333 Vault unlocked on The Static Tuner. Pulling truth from the static.", location.origin + "/");
 
 window.staticTuner = {
   signals: S,
   tuneTo(label) { tune(S.findIndex((s) => s.label === label), true); },
-  tune, card,
-  get state() { return { u, label: $("#freq").textContent + " " + $("#unit").textContent, locked: locked && locked.label, type: locked && locked.type, strength, eot: locked === FINAL, line: $("#line").textContent, audio: el ? { src: el.src, paused: el.paused, t: +el.currentTime.toFixed(2) } : null }; },
+  tune, card, vaultCard, lockCurrent, setOverdrive,
+  get bank() { return [...bank]; },
+  get state() {
+    return {
+      u, label: $("#freq").textContent + " " + $("#unit").textContent,
+      locked: locked && locked.label, type: locked && locked.type, strength, eot: locked === FINAL,
+      line: $("#line").textContent, muted, trackPaused, overdrive,
+      bankCount: bank.size, vaultOpen: vaultOpen(),
+      audio: el ? { src: el.src, paused: el.paused, t: +el.currentTime.toFixed(2) } : null,
+    };
+  },
 };
 
 $("#poweron").onclick = powerOn;
 tune(u, q !== null);
+renderBank();
 if (q !== null && locked) $("#powertext").textContent = "A signal is waiting at " + locked.label;
 requestAnimationFrame(loop);
