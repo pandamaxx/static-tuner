@@ -31,7 +31,7 @@ The frequency label is shown exactly as written (`MHz` or `kHz`), and the line i
 ```
 - `audioUrl` must be on this site (same origin, so it can be mixed into the static). Drop a short clip into `audio/`, or point at a full track and set `startSec`; the snippet loops inside `startSec` to `startSec + durationSec`.
 - `releaseDate` (optional): the signal stays dark until that day. Use it as a release teaser.
-- Glitch visions use `"type": "vision"` with a `title` and an `image`.
+- Glitch visions use `"type": "vision"` with a `title` and an `image`. Add `"video": "video/loop.mp4"` (a silent, square, looping mp4) to make it an animated vision: it plays inside the dial and pauses when you tune away. `THEY HATE US` at 177.7 MHz is the first one.
 
 No other code changes are needed. Cut a 16 s clip with ffmpeg:
 ```
@@ -40,11 +40,11 @@ ffmpeg -ss 75 -t 16 -i full.mp3 -af "afade=t=in:d=0.6,afade=t=out:st=15:d=1" -b:
 
 ## Files
 - `index.html`, `style.css`, `app.js`: the whole toy. No build step, no backend.
-- `signals.js`: the signal data. The first version of the 30 lore lines was generated verbatim from Entropy's `frequency | line` file by `gen-signals.py`.
+- `signals.js`: the signal data. The lore lines were generated verbatim from Entropy's `frequency | line` file by `gen-signals.py`. On Dec 25 the lore was trimmed by a third, from 30 lines to 20 (the dropped frequencies are listed in `gen-signals.py`). There are 34 signals in all: 20 lore, 5 tracks, 9 visions.
 - `verify.py`: Playwright check (`python3 verify.py <url> <out-dir>`).
 
 ## Art
 The ouroboros dial and the eye come from Jack's 05-aesthetic-video loop. The header wordmark is his gothic caduceus wordmark (03), the app mark is his SE monogram (01), and the glitch visions are his four crests (02) plus four emblems from his Dec 17 uploads: the waveform eye (03), the loudspeaker caduceus (04), the serpent rune (11) and the twin eyes (14). The ring was re-cut with more room so the snake's head is fully visible. The Jack the System seal comes from the brand kit. Nothing here is a flat vector emblem.
 
 ## Binary assets
-All of the deployed site's files are in this repo: `audio/*.mp3` (16 s clips from the Jack the System album on Jackify), `img/*` (webp/png crops of the art above), `fonts/` (Cinzel, Space Mono, OFL), `og.jpg` and `icon.png`. Clone it and serve the folder as-is; there's no build step.
+All of the deployed site's files are in this repo: `audio/*.mp3` (16 s clips from the Jack the System album on Jackify), `img/*` (webp/png crops of the art above), `video/they-hate-us.mp4` (the looping THEY HATE US vision), `fonts/` (Cinzel, Space Mono, OFL), `og.jpg` and `icon.png`. Clone it and serve the folder as-is; there's no build step.

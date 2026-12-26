@@ -57,6 +57,7 @@ function loadBank() {
   } catch { return new Set(); }
 }
 let bank = loadBank();
+try { if (JSON.parse(localStorage.getItem(BANK_KEY) || "[]").length !== bank.size) saveBank(); } catch {}
 let activeTab = vaultPreview ? "vault" : "lore";
 const isFullBank = () => bank.size >= N;
 const vaultOpen = () => isFullBank() || vaultPreview;
@@ -84,9 +85,11 @@ function tune(next, snap = false) {
   if (nearest && nearest !== was) {
     buzz(12);
     loadVision(nearest);
+    syncVideo();
     if (nearest.type === "track") { trackPaused = false; lastTrackIdx = i; }
   }
   if (dragging && Math.round(prev * 10) !== Math.round(u * 10)) buzz(2);
+  if (!nearest && vid.dataset.src && !vid.paused) vid.pause();
   const now = d <= LOCK ? S[i] : null;
   if (now !== locked) {
     locked = now;
@@ -197,7 +200,14 @@ function renderBank(highlightId = null) {
       if (s.type === "vision" && s.image) {
         const img = document.createElement("img");
         img.className = "bthumb"; img.src = s.image; img.alt = s.title; img.loading = "lazy";
-        btn.appendChild(img);
+        if (!s.video) btn.appendChild(img);
+        else {
+          const wrapEl = document.createElement("span");
+          wrapEl.className = "bthumbwrap";
+          const tag = document.createElement("span");
+          tag.className = "bloop"; tag.textContent = "LOOP";
+          wrapEl.append(img, tag); btn.appendChild(wrapEl);
+        }
       } else if (s.type === "track") {
         const img = document.createElement("img");
         img.className = "bthumb"; img.src = "img/ctrl-play.webp"; img.alt = ""; img.loading = "lazy";
@@ -466,6 +476,17 @@ $("#overdrive").onclick = () => { powerOn(); setOverdrive(!overdrive); };
 // ---------- visions (image or title seen through the static, RGB split) ----------
 const canvas = (w, h = w) => Object.assign(document.createElement("canvas"), { width: w, height: h });
 const imgs = {};
+// looping video visions: one hidden <video>, drawn onto the dial canvas each frame
+const vid = Object.assign(document.createElement("video"), { muted: true, loop: true, playsInline: true, preload: "auto" });
+vid.setAttribute("muted", ""); vid.setAttribute("playsinline", ""); vid.hidden = true; document.body.appendChild(vid);
+function syncVideo() {
+  const want = nearest && nearest.video;
+  if (want) {
+    if (vid.dataset.src !== want) { vid.dataset.src = want; vid.src = want; }
+    if (vid.paused) vid.play().catch(() => {});
+  } else if (!vid.paused) vid.pause();
+}
+
 const loadImg = (src) => imgs[src] ||= new Promise((ok) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = src; });
 async function loadVision(sig) {
   if (!sig.image) { if (nearest === sig) vision = null; return; }
@@ -515,6 +536,7 @@ function noise() {
 }
 
 const vctx = $("#vision").getContext("2d");
+let vidCh = null;
 function loop(ms) {
   requestAnimationFrame(loop);
   if (reduce && frame++ % 6) return;
@@ -569,7 +591,17 @@ function loop(ms) {
   $("#eyewrap").style.boxShadow = "0 0 " + (20 + 50 * strength) + "px rgba(" + (overdrive ? "255,43,214," : "138,77,255,") + (0.35 + 0.55 * strength) + ")";
 
   vctx.clearRect(0, 0, SZ, SZ);
-  const v = vision && vision.sig === nearest ? vision : null;
+  let v = vision && vision.sig === nearest ? vision : null;
+  if (v && nearest.video && vid.readyState >= 2 && vid.videoWidth) {
+    vidCh ||= ["#f00", "#0f0", "#00f"].map(() => canvas(SZ));
+    const ch = vidCh.map((t, k) => {
+      const tg = t.getContext("2d");
+      tg.globalCompositeOperation = "source-over"; tg.drawImage(vid, 0, 0, SZ, SZ);
+      tg.globalCompositeOperation = "multiply"; tg.fillStyle = ["#f00", "#0f0", "#00f"][k]; tg.fillRect(0, 0, SZ, SZ);
+      return t;
+    });
+    v = { sig: nearest, ch };
+  }
   if (v && strength > 0) {
     const j = 1 - strength, kick = locked && !reduce && Math.random() < 0.03 ? 10 : 0;
     vctx.globalCompositeOperation = "lighter";
@@ -718,7 +750,7 @@ $("#vaultshare").onclick = async () => shareBlob(await vaultCard(), "static-tune
 window.staticTuner = {
   signals: S,
   tuneTo(label) { tune(S.findIndex((s) => s.label === label), true); },
-  tune, card, vaultCard, lockCurrent, setOverdrive,
+  tune, card, vaultCard, video: vid, lockCurrent, setOverdrive,
   get bank() { return [...bank]; },
   get state() {
     return {
