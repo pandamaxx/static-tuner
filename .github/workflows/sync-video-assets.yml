@@ -1,0 +1,30 @@
+name: sync-video-assets
+on:
+  push:
+    paths:
+      - .github/workflows/sync-video-assets.yml
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: fetch binaries from live site
+        run: |
+          mkdir -p video img
+          curl -fsSL https://static-tuner-shadow-entropy.vercel.app/video/they-hate-us.mp4 -o video/they-hate-us.mp4
+          curl -fsSL https://static-tuner-shadow-entropy.vercel.app/img/vision-they-hate-us.webp -o img/vision-they-hate-us.webp
+          echo "fe9b9bfe389a10131266cdd86529402dd77303bb video/they-hate-us.mp4" | git hash-object --stdin >/dev/null
+          test "$(git hash-object video/they-hate-us.mp4)" = "fe9b9bfe389a10131266cdd86529402dd77303bb"
+          test "$(git hash-object img/vision-they-hate-us.webp)" = "808d732e43d18df6c221f34ec909f6d98ac2948d"
+      - name: commit
+        run: |
+          git config user.name "pandamaxx"
+          git config user.email "pandamaxx@users.noreply.github.com"
+          git add video/they-hate-us.mp4 img/vision-they-hate-us.webp
+          git commit -m "Add THEY HATE US video and poster" || exit 0
+          git push origin HEAD:main
